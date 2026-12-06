@@ -30,6 +30,7 @@ Public API
     the ``acme`` library.
 """
 
+import atexit
 import json
 import os
 
@@ -644,9 +645,20 @@ class BiguaGymEnv(BaseEnv):
             self._record_writer = None
 
     def close(self) -> None:
-        if self._recording:
-            self.stop_recording()
-        del self._env
+        """Fecha a gravação e encerra o processo do simulador (idempotente).
+
+        Antes só fazia ``del self._env``; como o ``atexit`` do biguasim guarda uma referência ao ambiente, o processo do
+        Unreal ficava vivo até o Python sair (spec vazamento-simulador, R1–R3).
+        """
+        if getattr(self, "_recording", False):
+            self.stop_recording()                      # R3: fecha o .mp4 antes de matar o Unreal
+        env = self.__dict__.pop("_env", None)          # R2: 2ª chamada, ou construção que falhou, chega aqui com None
+        if env is None:
+            return
+        on_exit = getattr(env, "__on_exit__", None)
+        if on_exit is not None:
+            on_exit()                                  # R1: unlink da memória compartilhada, kill() + wait(10) do Holodeck
+            atexit.unregister(on_exit)                 # o atexit deixa de segurar uma referência ao ambiente
 
 
 
